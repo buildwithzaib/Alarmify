@@ -1,52 +1,208 @@
 import 'package:flutter/material.dart';
 
+import 'models/alarm.dart';
+
 import 'dart:async';
 
 void main() {
-  runApp(const MyApp());
+  List<Alarm> alarms = [
+    Alarm(hour: 7, minute: 30),
+    Alarm(hour: 9, minute: 15, isEnabled: false),
+  ];
+  for (var alarm in alarms) {
+    print(alarm.getAlarmTime());
+  }
+
+  runApp(MyApp(alarms: alarms));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class MyApp extends StatefulWidget {
+  final List<Alarm> alarms;
+  const MyApp({super.key, required this.alarms});
 
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Smart Alarm',
-      home: Scaffold(
-        appBar: AppBar(
-          backgroundColor: Colors.blueGrey.shade900,
-          foregroundColor: Colors.white,
-          title: const Text("Smart Alarm"),
-          centerTitle: false,
-          actions: [IconButton(onPressed: () {}, icon: Icon(Icons.settings))],
-        ),
-        body: Padding(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
-              Text(
-                "Good Morning",
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-              ),
-              SizedBox(height: 8),
-              Text(
-                "Manage your Alarms",
-                style: TextStyle(fontSize: 16, color: Colors.grey),
-              ),
-              SizedBox(height: 20),
+      home: Builder(
+        builder: (context) {
+          return Scaffold(
+            appBar: AppBar(
+              backgroundColor: Colors.blueGrey.shade900,
+              foregroundColor: Colors.white,
+              title: const Text("Smart Alarm"),
+              centerTitle: false,
+              actions: [
+                IconButton(onPressed: () {}, icon: Icon(Icons.settings)),
+              ],
+            ),
+            body: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.all(20.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      "Good Morning",
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      "Manage your Alarms",
+                      style: TextStyle(fontSize: 16, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 20),
 
-              DigitalClock(),
-            ],
-          ),
+                    const DigitalClock(),
+
+                    const SizedBox(height: 25),
+                    const Text(
+                      'Your Alarms',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        Alarm? newAlarm = await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AddAlarmScreen(),
+                          ),
+                        );
+
+                        if (newAlarm != null) {
+                          setState(() {
+                            widget.alarms.add(newAlarm);
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.add_alarm),
+                      label: const Text('Add New Alarm'),
+                    ),
+                    const SizedBox(height: 15),
+                    ListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: widget.alarms.length,
+                      itemBuilder: (context, index) {
+                        return Container(
+                          margin: EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: Colors.blueGrey.shade900,
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                widget.alarms[index].getAlarmTime(),
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Switch(
+                                value: widget.alarms[index].isEnabled,
+                                onChanged: (value) {
+                                  setState(() {
+                                    widget.alarms[index].isEnabled = value;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                        //
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class AddAlarmScreen extends StatefulWidget {
+  AddAlarmScreen({super.key});
+
+  @override
+  State<AddAlarmScreen> createState() => _AddAlarmScreenState();
+}
+
+class _AddAlarmScreenState extends State<AddAlarmScreen> {
+  TimeOfDay? selectedTime;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Add New Alarm')),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+
+          children: [
+            Text(
+              selectedTime == null
+                  ? "No time selected"
+                  : selectedTime!.format(context),
+              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () async {
+                TimeOfDay? pickedTime = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay.now(),
+                );
+
+                if (pickedTime != null) {
+                  setState(() {
+                    this.selectedTime = pickedTime;
+                  });
+                }
+              },
+              child: const Text("Select Alarm Time"),
+            ),
+            const SizedBox(height: 20),
+
+            ElevatedButton(
+              onPressed: () {
+                if (selectedTime != null) {
+                  Alarm newAlarm = Alarm(
+                    hour: selectedTime!.hour,
+                    minute: selectedTime!.minute,
+                  );
+
+                  Navigator.pop(context, newAlarm);
+                }
+              },
+              child: const Text("Save Alarm"),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
+// Digital clock code.
 class DigitalClock extends StatefulWidget {
   const DigitalClock({super.key});
 
