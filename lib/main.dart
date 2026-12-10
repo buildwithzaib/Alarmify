@@ -141,7 +141,7 @@ class _MyAppState extends State<MyApp> {
 }
 
 class AddAlarmScreen extends StatefulWidget {
-  AddAlarmScreen({super.key});
+  const AddAlarmScreen({super.key});
 
   @override
   State<AddAlarmScreen> createState() => _AddAlarmScreenState();
@@ -174,7 +174,7 @@ class _AddAlarmScreenState extends State<AddAlarmScreen> {
 
                 if (pickedTime != null) {
                   setState(() {
-                    this.selectedTime = pickedTime;
+                    selectedTime = pickedTime;
                   });
                 }
               },
