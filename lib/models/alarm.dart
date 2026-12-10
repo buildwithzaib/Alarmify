@@ -1,13 +1,26 @@
 // we create the class with the name Alarm which store the variables of the name hour and minure because we need it in our alarm app
+import 'package:uuid/uuid.dart';
+
 class Alarm {
+  String id;
   int hour;
   int minute;
   bool isEnabled;
 
-  Alarm({required this.hour, required this.minute, this.isEnabled = true}); // this is the constructor mean it is a special type of function that automatically excute whenever the object created.
+  Alarm({
+    String? id,
+    required this.hour,
+    required this.minute,
+    this.isEnabled = true,
+  }) : id = id ?? const Uuid().v4(); // this is the constructor mean it is a special type of function that automatically excute whenever the object created.
 
   void showAlarmTime() {
     print('$hour:$minute');
+  }
+
+  int get notificationId {
+    final shortId = id.replaceAll('-', '').substring(0, 8);
+    return int.parse(shortId, radix: 16) & 0x7FFFFFFF;
   }
 
   String getAlarmTime() {

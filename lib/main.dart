@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'models/alarm.dart';
+import 'services/notification_service.dart';
 
 import 'dart:async';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await NotificationService().initialize();
   List<Alarm> alarms = [
     Alarm(hour: 7, minute: 30),
     Alarm(hour: 9, minute: 15, isEnabled: false),
@@ -86,10 +89,24 @@ class _MyAppState extends State<MyApp> {
                           setState(() {
                             widget.alarms.add(newAlarm);
                           });
+                          if (newAlarm.isEnabled) {
+                            await NotificationService().scheduleAlarm(
+                              id: newAlarm.notificationId,
+                              hour: newAlarm.hour,
+                              minute: newAlarm.minute,
+                            );
+                          }
                         }
                       },
                       icon: const Icon(Icons.add_alarm),
                       label: const Text('Add New Alarm'),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        await NotificationService().showNotification();
+                      },
+                      icon: const Icon(Icons.notifications_active),
+                      label: const Text('Test Notification'),
                     ),
                     const SizedBox(height: 15),
                     ListView.builder(
@@ -117,10 +134,24 @@ class _MyAppState extends State<MyApp> {
                               ),
                               Switch(
                                 value: widget.alarms[index].isEnabled,
-                                onChanged: (value) {
+                                onChanged: (value) async {
                                   setState(() {
                                     widget.alarms[index].isEnabled = value;
                                   });
+
+                                  final alarm = widget.alarms[index];
+
+                                  if (value) {
+                                    await NotificationService().scheduleAlarm(
+                                      id: alarm.notificationId,
+                                      hour: alarm.hour,
+                                      minute: alarm.minute,
+                                    );
+                                  } else {
+                                    await NotificationService()
+                                        .flutterLocalNotificationsPlugin
+                                        .cancel(id: alarm.notificationId);
+                                  }
                                 },
                               ),
                             ],
