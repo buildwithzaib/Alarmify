@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'services/alarm_storage.dart';
 import 'models/alarm.dart';
 import 'services/notification_service.dart';
 
@@ -8,14 +9,21 @@ import 'dart:async';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationService().initialize();
-  List<Alarm> alarms = [
-    Alarm(hour: 7, minute: 30),
-    Alarm(hour: 9, minute: 15, isEnabled: false),
-  ];
+  final alarmStorage = AlarmStorage();
+  List<Alarm> alarms = await alarmStorage.loadAlarms();
+  for (var alarm in alarms) {
+    if (alarm.isEnabled) {
+      await NotificationService().scheduleAlarm(
+        id: alarm.notificationId,
+        hour: alarm.hour,
+        minute: alarm.minute,
+      );
+    }
+  }
   for (var alarm in alarms) {
     print(alarm.getAlarmTime());
   }
-
+  print('Total Loaded Alarms: ${alarms.length}');
   runApp(MyApp(alarms: alarms));
 }
 
@@ -28,6 +36,31 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
+  //edit Alarm
+  Future<void> editAlarm(BuildContext pageContext, int index) async {
+    final alarm = widget.alarms[index];
+    TimeOfDay? pickedTime = await showTimePicker(
+      context: pageContext,
+      initialTime: TimeOfDay(hour: alarm.hour, minute: alarm.minute),
+    );
+    if (pickedTime == null) return;
+    await NotificationService().flutterLocalNotificationsPlugin.cancel(
+      id: alarm.notificationId,
+    );
+    setState(() {
+      alarm.hour = pickedTime.hour;
+      alarm.minute = pickedTime.minute;
+    });
+    await AlarmStorage().saveAlarms(widget.alarms);
+    if (alarm.isEnabled) {
+      await NotificationService().scheduleAlarm(
+        id: alarm.notificationId,
+        hour: alarm.hour,
+        minute: alarm.minute,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -89,6 +122,7 @@ class _MyAppState extends State<MyApp> {
                           setState(() {
                             widget.alarms.add(newAlarm);
                           });
+                          await AlarmStorage().saveAlarms(widget.alarms);
                           if (newAlarm.isEnabled) {
                             await NotificationService().scheduleAlarm(
                               id: newAlarm.notificationId,
@@ -138,6 +172,9 @@ class _MyAppState extends State<MyApp> {
                                   setState(() {
                                     widget.alarms[index].isEnabled = value;
                                   });
+                                  await AlarmStorage().saveAlarms(
+                                    widget.alarms,
+                                  );
 
                                   final alarm = widget.alarms[index];
 
@@ -153,6 +190,43 @@ class _MyAppState extends State<MyApp> {
                                         .cancel(id: alarm.notificationId);
                                   }
                                 },
+                              ),
+                              PopupMenuButton<String>(
+                                onSelected: (value) async {
+                                  if (value == 'edit') {
+                                    print('Edit button clicked!');
+                                    await editAlarm(context, index);
+                                  } else if (value == 'delete') {
+                                    final alarm = widget.alarms[index];
+
+                                    await NotificationService()
+                                        .flutterLocalNotificationsPlugin
+                                        .cancel(id: alarm.notificationId);
+
+                                    setState(() {
+                                      widget.alarms.removeAt(index);
+                                    });
+                                    await AlarmStorage().saveAlarms(
+                                      widget.alarms,
+                                    );
+                                  }
+                                },
+                                itemBuilder: (context) => [
+                                  const PopupMenuItem(
+                                    value: 'edit',
+                                    child: Row(children: [Text('Edit Alarm')]),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: "delete",
+                                    child: Row(
+                                      children: [Text('Delete Alarm')],
+                                    ),
+                                  ),
+                                ],
+                                icon: const Icon(
+                                  Icons.more_vert,
+                                  color: Colors.white,
+                                ),
                               ),
                             ],
                           ),

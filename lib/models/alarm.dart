@@ -1,4 +1,4 @@
-// we create the class with the name Alarm which store the variables of the name hour and minure because we need it in our alarm app
+// we create the class with the name Alarm which store the variables of the name hour and minute because we need it in our alarm app
 import 'package:uuid/uuid.dart';
 
 class Alarm {
@@ -35,5 +35,18 @@ class Alarm {
     String formattedMinute = minute.toString().padLeft(2, "0");
 
     return '$formattedHour:$formattedMinute $period';
+  }
+
+  Map<String, dynamic> toJson() {
+    return {'id': id, 'hour': hour, 'minute': minute, 'isEnabled': isEnabled};
+  }
+
+  factory Alarm.fromJson(Map<String, dynamic> json) {
+    return Alarm(
+      id: json['id'] as String,
+      hour: json["hour"] as int,
+      minute: json['minute'] as int,
+      isEnabled: json['isEnabled'] as bool? ?? true,
+    );
   }
 }
