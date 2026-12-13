@@ -11,13 +11,24 @@ Future<void> main() async {
   await NotificationService().initialize();
   final alarmStorage = AlarmStorage();
   List<Alarm> alarms = await alarmStorage.loadAlarms();
+  final notificationService = NotificationService();
+
   for (var alarm in alarms) {
     if (alarm.isEnabled) {
-      await NotificationService().scheduleAlarm(
-        id: alarm.notificationId,
-        hour: alarm.hour,
-        minute: alarm.minute,
-      );
+      if (alarm.repeatDays.isEmpty) {
+        await notificationService.scheduleAlarm(
+          id: alarm.notificationId,
+          hour: alarm.hour,
+          minute: alarm.minute,
+        );
+      } else {
+        await notificationService.scheduleRepeatingAlarm(
+          id: alarm.notificationId,
+          hour: alarm.hour,
+          minute: alarm.minute,
+          repeatDays: alarm.repeatDays,
+        );
+      }
     }
   }
   for (var alarm in alarms) {
@@ -36,6 +47,13 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
+  @override
+  void initState() {
+    super.initState();
+
+    NotificationService.onNotificationTap = handleNotificationTap;
+  }
+
   //edit Alarm
   Future<void> editAlarm(BuildContext pageContext, int index) async {
     final alarm = widget.alarms[index];
@@ -44,19 +62,82 @@ class _MyAppState extends State<MyApp> {
       initialTime: TimeOfDay(hour: alarm.hour, minute: alarm.minute),
     );
     if (pickedTime == null) return;
-    await NotificationService().flutterLocalNotificationsPlugin.cancel(
-      id: alarm.notificationId,
-    );
+    final notificationService = NotificationService();
+
+    if (alarm.repeatDays.isEmpty) {
+      await notificationService.flutterLocalNotificationsPlugin.cancel(
+        id: alarm.notificationId,
+      );
+    } else {
+      await notificationService.cancelRepeatingAlarm(
+        id: alarm.notificationId,
+        repeatDays: alarm.repeatDays,
+      );
+    }
     setState(() {
       alarm.hour = pickedTime.hour;
       alarm.minute = pickedTime.minute;
     });
     await AlarmStorage().saveAlarms(widget.alarms);
+    debugPrint('EDITED ALARM: ${alarm.toJson()}');
     if (alarm.isEnabled) {
-      await NotificationService().scheduleAlarm(
+      if (alarm.repeatDays.isEmpty) {
+        await notificationService.scheduleAlarm(
+          id: alarm.notificationId,
+          hour: alarm.hour,
+          minute: alarm.minute,
+        );
+      } else {
+        await notificationService.scheduleRepeatingAlarm(
+          id: alarm.notificationId,
+          hour: alarm.hour,
+          minute: alarm.minute,
+          repeatDays: alarm.repeatDays,
+        );
+      }
+    }
+  }
+
+  Future<void> handleNotificationTap(int notificationId) async {
+    final index = widget.alarms.indexWhere((alarm) {
+      if (alarm.notificationId == notificationId) {
+        return true;
+      }
+
+      for (final day in alarm.repeatDays) {
+        final repeatId = NotificationService().getRepeatNotificationId(
+          alarm.notificationId,
+          day,
+        );
+
+        if (repeatId == notificationId) {
+          return true;
+        }
+      }
+
+      return false;
+    });
+
+    if (index == -1) return;
+
+    final alarm = widget.alarms[index];
+
+    setState(() {
+      alarm.isEnabled = false;
+    });
+
+    await AlarmStorage().saveAlarms(widget.alarms);
+
+    final notificationService = NotificationService();
+
+    if (alarm.repeatDays.isNotEmpty) {
+      await notificationService.cancelRepeatingAlarm(
         id: alarm.notificationId,
-        hour: alarm.hour,
-        minute: alarm.minute,
+        repeatDays: alarm.repeatDays,
+      );
+    } else {
+      await notificationService.flutterLocalNotificationsPlugin.cancel(
+        id: alarm.notificationId,
       );
     }
   }
@@ -120,28 +201,36 @@ class _MyAppState extends State<MyApp> {
 
                         if (newAlarm != null) {
                           setState(() {
+                            debugPrint(
+                              'Alarm Time: ${newAlarm.hour}:${newAlarm.minute}',
+                            );
+                            debugPrint('Repeat Days: ${newAlarm.repeatDays}');
                             widget.alarms.add(newAlarm);
                           });
                           await AlarmStorage().saveAlarms(widget.alarms);
                           if (newAlarm.isEnabled) {
-                            await NotificationService().scheduleAlarm(
-                              id: newAlarm.notificationId,
-                              hour: newAlarm.hour,
-                              minute: newAlarm.minute,
-                            );
+                            if (newAlarm.repeatDays.isEmpty) {
+                              await NotificationService().scheduleAlarm(
+                                id: newAlarm.notificationId,
+                                hour: newAlarm.hour,
+                                minute: newAlarm.minute,
+                              );
+                            } else {
+                              await NotificationService()
+                                  .scheduleRepeatingAlarm(
+                                    id: newAlarm.notificationId,
+                                    hour: newAlarm.hour,
+                                    minute: newAlarm.minute,
+                                    repeatDays: newAlarm.repeatDays,
+                                  );
+                            }
                           }
                         }
                       },
                       icon: const Icon(Icons.add_alarm),
                       label: const Text('Add New Alarm'),
                     ),
-                    ElevatedButton.icon(
-                      onPressed: () async {
-                        await NotificationService().showNotification();
-                      },
-                      icon: const Icon(Icons.notifications_active),
-                      label: const Text('Test Notification'),
-                    ),
+
                     const SizedBox(height: 15),
                     ListView.builder(
                       shrinkWrap: true,
@@ -178,16 +267,37 @@ class _MyAppState extends State<MyApp> {
 
                                   final alarm = widget.alarms[index];
 
+                                  final notificationService =
+                                      NotificationService();
+
                                   if (value) {
-                                    await NotificationService().scheduleAlarm(
-                                      id: alarm.notificationId,
-                                      hour: alarm.hour,
-                                      minute: alarm.minute,
-                                    );
+                                    if (alarm.repeatDays.isEmpty) {
+                                      await notificationService.scheduleAlarm(
+                                        id: alarm.notificationId,
+                                        hour: alarm.hour,
+                                        minute: alarm.minute,
+                                      );
+                                    } else {
+                                      await notificationService
+                                          .scheduleRepeatingAlarm(
+                                            id: alarm.notificationId,
+                                            hour: alarm.hour,
+                                            minute: alarm.minute,
+                                            repeatDays: alarm.repeatDays,
+                                          );
+                                    }
                                   } else {
-                                    await NotificationService()
-                                        .flutterLocalNotificationsPlugin
-                                        .cancel(id: alarm.notificationId);
+                                    if (alarm.repeatDays.isEmpty) {
+                                      await notificationService
+                                          .flutterLocalNotificationsPlugin
+                                          .cancel(id: alarm.notificationId);
+                                    } else {
+                                      await notificationService
+                                          .cancelRepeatingAlarm(
+                                            id: alarm.notificationId,
+                                            repeatDays: alarm.repeatDays,
+                                          );
+                                    }
                                   }
                                 },
                               ),
@@ -254,6 +364,27 @@ class AddAlarmScreen extends StatefulWidget {
 
 class _AddAlarmScreenState extends State<AddAlarmScreen> {
   TimeOfDay? selectedTime;
+  List<int> selectedDays = [];
+  final List<String> dayNames = [
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+    'Sun',
+  ];
+
+  void toggleDay(int day) {
+    setState(() {
+      if (selectedDays.contains(day)) {
+        selectedDays.remove(day);
+      } else {
+        selectedDays.add(day);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -269,6 +400,28 @@ class _AddAlarmScreenState extends State<AddAlarmScreen> {
                   : selectedTime!.format(context),
               style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
             ),
+            const SizedBox(height: 20),
+            const Text(
+              'Repeat',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+
+            Wrap(
+              spacing: 8,
+              children: List.generate(dayNames.length, (index) {
+                final day = index + 1;
+
+                return ChoiceChip(
+                  label: Text(dayNames[index]),
+                  selected: selectedDays.contains(day),
+                  onSelected: (selected) {
+                    toggleDay(day);
+                  },
+                );
+              }),
+            ),
+
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: () async {
@@ -293,6 +446,7 @@ class _AddAlarmScreenState extends State<AddAlarmScreen> {
                   Alarm newAlarm = Alarm(
                     hour: selectedTime!.hour,
                     minute: selectedTime!.minute,
+                    repeatDays: selectedDays,
                   );
 
                   Navigator.pop(context, newAlarm);

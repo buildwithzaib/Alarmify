@@ -6,12 +6,14 @@ class Alarm {
   int hour;
   int minute;
   bool isEnabled;
+  List<int> repeatDays;
 
   Alarm({
     String? id,
     required this.hour,
     required this.minute,
     this.isEnabled = true,
+    this.repeatDays = const [],
   }) : id = id ?? const Uuid().v4(); // this is the constructor mean it is a special type of function that automatically excute whenever the object created.
 
   void showAlarmTime() {
@@ -38,7 +40,13 @@ class Alarm {
   }
 
   Map<String, dynamic> toJson() {
-    return {'id': id, 'hour': hour, 'minute': minute, 'isEnabled': isEnabled};
+    return {
+      'id': id,
+      'hour': hour,
+      'minute': minute,
+      'isEnabled': isEnabled,
+      'repeatDays': repeatDays,
+    };
   }
 
   factory Alarm.fromJson(Map<String, dynamic> json) {
@@ -47,6 +55,11 @@ class Alarm {
       hour: json["hour"] as int,
       minute: json['minute'] as int,
       isEnabled: json['isEnabled'] as bool? ?? true,
+      repeatDays:
+          (json['repeatDays'] as List<dynamic>?)
+              ?.map((day) => day as int)
+              .toList() ??
+          [],
     );
   }
 }
