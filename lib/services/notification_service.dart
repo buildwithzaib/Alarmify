@@ -56,6 +56,9 @@ class NotificationService {
     required int hour,
     required int minute,
   }) async {
+    if (id <= 0) {
+      throw ArgumentError('Notification ID must be positive.');
+    }
     final now = tz.TZDateTime.now(tz.local);
 
     var scheduledDate = tz.TZDateTime(
@@ -115,6 +118,59 @@ class NotificationService {
     }
   }
 
+  Future<void> scheduleRepeatingAlarmWithIds({
+    required List<int> notificationIds,
+    required int hour,
+    required int minute,
+    required List<int> repeatDays,
+  }) async {
+    if (notificationIds.length != 8) {
+      throw ArgumentError('Exactly 8 notification IDs are required.');
+    }
+
+    if (repeatDays.any((day) => day < 1 || day > 7)) {
+      throw ArgumentError('Repeat days must be between 1 and 7.');
+    }
+    if (repeatDays.toSet().length != repeatDays.length) {
+      throw ArgumentError('Duplicate repeat days are not allowed.');
+    }
+    if (notificationIds.any((id) => id <= 0)) {
+      throw ArgumentError('All notification IDs must be positive.');
+    }
+    if (notificationIds.toSet().length != notificationIds.length) {
+      throw ArgumentError('Duplicate notification IDs are not allowed.');
+    }
+
+    final now = tz.TZDateTime.now(tz.local);
+
+    for (final day in repeatDays) {
+      int daysUntilAlarm = (day - now.weekday + 7) % 7;
+
+      var scheduledDate = tz.TZDateTime(
+        tz.local,
+        now.year,
+        now.month,
+        now.day + daysUntilAlarm,
+        hour,
+        minute,
+      );
+
+      if (scheduledDate.isBefore(now)) {
+        scheduledDate = scheduledDate.add(const Duration(days: 7));
+      }
+
+      await flutterLocalNotificationsPlugin.zonedSchedule(
+        id: notificationIds[day],
+        title: 'Alarmify',
+        body: 'Your repeating alarm is ringing!',
+        scheduledDate: scheduledDate,
+        notificationDetails: getNotificationDetails(),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+      );
+    }
+  }
+
   Future<void> cancelRepeatingAlarm({
     required int id,
     required List<int> repeatDays,
@@ -123,6 +179,15 @@ class NotificationService {
       await flutterLocalNotificationsPlugin.cancel(
         id: getRepeatNotificationId(id, day),
       );
+    }
+  }
+
+  Future<void> cancelRepeatingAlarmWithIds({
+    required List<int> notificationIds,
+    required List<int> repeatDays,
+  }) async {
+    for (final day in repeatDays) {
+      await flutterLocalNotificationsPlugin.cancel(id: notificationIds[day]);
     }
   }
 

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_alarm_app/models/alarm.dart';
 
@@ -14,7 +15,7 @@ class AlarmStorage {
   Future<List<Alarm>> loadAlarms() async {
     final prefs = await SharedPreferences.getInstance();
     final String? jsonString = prefs.getString('alarms');
-    print('Saved Alarms Data: $jsonString');
+    debugPrint('Saved Alarms Data: $jsonString');
     if (jsonString == null) {
       return [];
     }

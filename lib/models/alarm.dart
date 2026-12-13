@@ -1,4 +1,5 @@
 // we create the class with the name Alarm which store the variables of the name hour and minute because we need it in our alarm app
+import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 class Alarm {
@@ -14,16 +15,19 @@ class Alarm {
     required this.minute,
     this.isEnabled = true,
     this.repeatDays = const [],
+    this.notificationIds = const [],
   }) : id = id ?? const Uuid().v4(); // this is the constructor mean it is a special type of function that automatically excute whenever the object created.
 
   void showAlarmTime() {
-    print('$hour:$minute');
+    debugPrint('$hour:$minute');
   }
 
   int get notificationId {
     final shortId = id.replaceAll('-', '').substring(0, 8);
     return int.parse(shortId, radix: 16) & 0x7FFFFFFF;
   }
+
+  List<int> notificationIds;
 
   String getAlarmTime() {
     String period = hour >= 12 ? 'PM' : "AM"; // it will shoe if hour is greater or equal to 12 then show AM otherwise show PM
@@ -46,6 +50,7 @@ class Alarm {
       'minute': minute,
       'isEnabled': isEnabled,
       'repeatDays': repeatDays,
+      'notificationIds': notificationIds,
     };
   }
 
@@ -58,6 +63,11 @@ class Alarm {
       repeatDays:
           (json['repeatDays'] as List<dynamic>?)
               ?.map((day) => day as int)
+              .toList() ??
+          [],
+      notificationIds:
+          (json['notificationIds'] as List<dynamic>?)
+              ?.map((id) => id as int)
               .toList() ??
           [],
     );

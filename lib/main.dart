@@ -1,10 +1,34 @@
 import 'package:flutter/material.dart';
 
+import 'dart:math';
+
 import 'services/alarm_storage.dart';
 import 'models/alarm.dart';
 import 'services/notification_service.dart';
 
 import 'dart:async';
+
+List<int> generateNotificationIds(Set<int> usedIds) {
+  final random = Random();
+  final List<int> ids = [];
+
+  while (ids.length < 8) {
+    final id = random.nextInt(0x7FFFFFFE) + 1;
+
+    if (!usedIds.contains(id)) {
+      ids.add(id);
+      usedIds.add(id);
+    }
+  }
+
+  return ids;
+}
+
+bool hasUniqueNotificationIds(List<Alarm> alarms) {
+  final allIds = alarms.expand((alarm) => alarm.notificationIds).toList();
+
+  return allIds.toSet().length == allIds.length;
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,18 +36,51 @@ Future<void> main() async {
   final alarmStorage = AlarmStorage();
   List<Alarm> alarms = await alarmStorage.loadAlarms();
   final notificationService = NotificationService();
+  final Set<int> usedIds = {
+    for (final alarm in alarms) ...alarm.notificationIds,
+    for (final alarm in alarms) alarm.notificationId,
+    for (final alarm in alarms)
+      for (final day in alarm.repeatDays)
+        notificationService.getRepeatNotificationId(alarm.notificationId, day),
+  };
+
+  bool idsUpdated = false;
+
+  for (final alarm in alarms) {
+    if (alarm.notificationIds.length != 8) {
+      await notificationService.flutterLocalNotificationsPlugin.cancel(
+        id: alarm.notificationId,
+      );
+
+      await notificationService.cancelRepeatingAlarm(
+        id: alarm.notificationId,
+        repeatDays: alarm.repeatDays,
+      );
+
+      alarm.notificationIds = generateNotificationIds(usedIds);
+      idsUpdated = true;
+    }
+  }
+
+  if (idsUpdated) {
+    await alarmStorage.saveAlarms(alarms);
+  }
+
+  if (!hasUniqueNotificationIds(alarms)) {
+    throw Exception('Duplicate notification IDs detected!');
+  }
 
   for (var alarm in alarms) {
     if (alarm.isEnabled) {
       if (alarm.repeatDays.isEmpty) {
         await notificationService.scheduleAlarm(
-          id: alarm.notificationId,
+          id: alarm.notificationIds[0],
           hour: alarm.hour,
           minute: alarm.minute,
         );
       } else {
-        await notificationService.scheduleRepeatingAlarm(
-          id: alarm.notificationId,
+        await notificationService.scheduleRepeatingAlarmWithIds(
+          notificationIds: alarm.notificationIds,
           hour: alarm.hour,
           minute: alarm.minute,
           repeatDays: alarm.repeatDays,
@@ -32,9 +89,9 @@ Future<void> main() async {
     }
   }
   for (var alarm in alarms) {
-    print(alarm.getAlarmTime());
+    debugPrint(alarm.getAlarmTime());
   }
-  print('Total Loaded Alarms: ${alarms.length}');
+  debugPrint('Total Loaded Alarms: ${alarms.length}');
   runApp(MyApp(alarms: alarms));
 }
 
@@ -66,11 +123,11 @@ class _MyAppState extends State<MyApp> {
 
     if (alarm.repeatDays.isEmpty) {
       await notificationService.flutterLocalNotificationsPlugin.cancel(
-        id: alarm.notificationId,
+        id: alarm.notificationIds[0],
       );
     } else {
-      await notificationService.cancelRepeatingAlarm(
-        id: alarm.notificationId,
+      await notificationService.cancelRepeatingAlarmWithIds(
+        notificationIds: alarm.notificationIds,
         repeatDays: alarm.repeatDays,
       );
     }
@@ -83,13 +140,13 @@ class _MyAppState extends State<MyApp> {
     if (alarm.isEnabled) {
       if (alarm.repeatDays.isEmpty) {
         await notificationService.scheduleAlarm(
-          id: alarm.notificationId,
+          id: alarm.notificationIds[0],
           hour: alarm.hour,
           minute: alarm.minute,
         );
       } else {
-        await notificationService.scheduleRepeatingAlarm(
-          id: alarm.notificationId,
+        await notificationService.scheduleRepeatingAlarmWithIds(
+          notificationIds: alarm.notificationIds,
           hour: alarm.hour,
           minute: alarm.minute,
           repeatDays: alarm.repeatDays,
@@ -99,24 +156,9 @@ class _MyAppState extends State<MyApp> {
   }
 
   Future<void> handleNotificationTap(int notificationId) async {
-    final index = widget.alarms.indexWhere((alarm) {
-      if (alarm.notificationId == notificationId) {
-        return true;
-      }
-
-      for (final day in alarm.repeatDays) {
-        final repeatId = NotificationService().getRepeatNotificationId(
-          alarm.notificationId,
-          day,
-        );
-
-        if (repeatId == notificationId) {
-          return true;
-        }
-      }
-
-      return false;
-    });
+    final index = widget.alarms.indexWhere(
+      (alarm) => alarm.notificationIds.contains(notificationId),
+    );
 
     if (index == -1) return;
 
@@ -131,13 +173,13 @@ class _MyAppState extends State<MyApp> {
     final notificationService = NotificationService();
 
     if (alarm.repeatDays.isNotEmpty) {
-      await notificationService.cancelRepeatingAlarm(
-        id: alarm.notificationId,
+      await notificationService.cancelRepeatingAlarmWithIds(
+        notificationIds: alarm.notificationIds,
         repeatDays: alarm.repeatDays,
       );
     } else {
       await notificationService.flutterLocalNotificationsPlugin.cancel(
-        id: alarm.notificationId,
+        id: alarm.notificationIds[0],
       );
     }
   }
@@ -200,6 +242,24 @@ class _MyAppState extends State<MyApp> {
                         );
 
                         if (newAlarm != null) {
+                          final notificationService = NotificationService();
+
+                          final Set<int> usedIds = {
+                            for (final alarm in widget.alarms)
+                              ...alarm.notificationIds,
+                            for (final alarm in widget.alarms)
+                              alarm.notificationId,
+                            for (final alarm in widget.alarms)
+                              for (final day in alarm.repeatDays)
+                                notificationService.getRepeatNotificationId(
+                                  alarm.notificationId,
+                                  day,
+                                ),
+                          };
+
+                          newAlarm.notificationIds = generateNotificationIds(
+                            usedIds,
+                          );
                           setState(() {
                             debugPrint(
                               'Alarm Time: ${newAlarm.hour}:${newAlarm.minute}',
@@ -211,14 +271,14 @@ class _MyAppState extends State<MyApp> {
                           if (newAlarm.isEnabled) {
                             if (newAlarm.repeatDays.isEmpty) {
                               await NotificationService().scheduleAlarm(
-                                id: newAlarm.notificationId,
+                                id: newAlarm.notificationIds[0],
                                 hour: newAlarm.hour,
                                 minute: newAlarm.minute,
                               );
                             } else {
                               await NotificationService()
-                                  .scheduleRepeatingAlarm(
-                                    id: newAlarm.notificationId,
+                                  .scheduleRepeatingAlarmWithIds(
+                                    notificationIds: newAlarm.notificationIds,
                                     hour: newAlarm.hour,
                                     minute: newAlarm.minute,
                                     repeatDays: newAlarm.repeatDays,
@@ -273,14 +333,15 @@ class _MyAppState extends State<MyApp> {
                                   if (value) {
                                     if (alarm.repeatDays.isEmpty) {
                                       await notificationService.scheduleAlarm(
-                                        id: alarm.notificationId,
+                                        id: alarm.notificationIds[0],
                                         hour: alarm.hour,
                                         minute: alarm.minute,
                                       );
                                     } else {
                                       await notificationService
-                                          .scheduleRepeatingAlarm(
-                                            id: alarm.notificationId,
+                                          .scheduleRepeatingAlarmWithIds(
+                                            notificationIds:
+                                                alarm.notificationIds,
                                             hour: alarm.hour,
                                             minute: alarm.minute,
                                             repeatDays: alarm.repeatDays,
@@ -290,11 +351,12 @@ class _MyAppState extends State<MyApp> {
                                     if (alarm.repeatDays.isEmpty) {
                                       await notificationService
                                           .flutterLocalNotificationsPlugin
-                                          .cancel(id: alarm.notificationId);
+                                          .cancel(id: alarm.notificationIds[0]);
                                     } else {
                                       await notificationService
-                                          .cancelRepeatingAlarm(
-                                            id: alarm.notificationId,
+                                          .cancelRepeatingAlarmWithIds(
+                                            notificationIds:
+                                                alarm.notificationIds,
                                             repeatDays: alarm.repeatDays,
                                           );
                                     }
@@ -304,14 +366,16 @@ class _MyAppState extends State<MyApp> {
                               PopupMenuButton<String>(
                                 onSelected: (value) async {
                                   if (value == 'edit') {
-                                    print('Edit button clicked!');
+                                    debugPrint('Edit button clicked!');
                                     await editAlarm(context, index);
                                   } else if (value == 'delete') {
                                     final alarm = widget.alarms[index];
 
-                                    await NotificationService()
-                                        .flutterLocalNotificationsPlugin
-                                        .cancel(id: alarm.notificationId);
+                                    for (final id in alarm.notificationIds) {
+                                      await NotificationService()
+                                          .flutterLocalNotificationsPlugin
+                                          .cancel(id: id);
+                                    }
 
                                     setState(() {
                                       widget.alarms.removeAt(index);
