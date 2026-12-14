@@ -7,6 +7,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 class NotificationService {
   static Function(int)? onNotificationTap;
+  static Function(int)? onSnoozeTap;
   FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
@@ -31,10 +32,14 @@ class NotificationService {
     await flutterLocalNotificationsPlugin.initialize(
       settings: settings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
-        debugPrint("Notification Tapped!");
+        debugPrint("Notification Action: ${response.actionId}");
         debugPrint("Notification ID: ${response.id}");
 
-        if (response.id != null) {
+        if (response.id == null) return;
+
+        if (response.actionId == 'snooze') {
+          onSnoozeTap?.call(response.id!);
+        } else {
           onNotificationTap?.call(response.id!);
         }
       },
@@ -47,7 +52,18 @@ class NotificationService {
 
   NotificationDetails getNotificationDetails() {
     const AndroidNotificationDetails androidDetails =
-        AndroidNotificationDetails('alarm_channel', 'Alarm Notifications');
+        AndroidNotificationDetails(
+          'alarm_channel',
+          'Alarm Notifications',
+          actions: [
+            AndroidNotificationAction(
+              'snooze',
+              'Snooze',
+              showsUserInterface: true,
+            ),
+          ],
+        );
+
     return NotificationDetails(android: androidDetails);
   }
 
@@ -189,6 +205,25 @@ class NotificationService {
     for (final day in repeatDays) {
       await flutterLocalNotificationsPlugin.cancel(id: notificationIds[day]);
     }
+  }
+
+  Future<void> scheduleSnooze({required int id}) async {
+    final snoozeTime = tz.TZDateTime.now(tz.local)
+        .add(const Duration(minutes: 5));
+
+    await flutterLocalNotificationsPlugin.zonedSchedule(
+      id: id,
+      title: 'Alarmify',
+      body: 'Your snoozed alarm is ringing!',
+      scheduledDate: snoozeTime,
+      notificationDetails: getNotificationDetails(),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+    debugPrint('SNOOZE TIME: $snoozeTime');
+    final pending = await flutterLocalNotificationsPlugin
+        .pendingNotificationRequests();
+
+    debugPrint('PENDING NOTIFICATIONS: $pending');
   }
 
   Future<void> showNotification() async {

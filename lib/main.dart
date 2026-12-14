@@ -24,8 +24,24 @@ List<int> generateNotificationIds(Set<int> usedIds) {
   return ids;
 }
 
+int generateUniqueNotificationId(Set<int> usedIds) {
+  final random = Random();
+
+  while (true) {
+    final id = random.nextInt(0x7FFFFFFE) + 1;
+
+    if (usedIds.add(id)) {
+      return id;
+    }
+  }
+}
+
 bool hasUniqueNotificationIds(List<Alarm> alarms) {
-  final allIds = alarms.expand((alarm) => alarm.notificationIds).toList();
+  final allIds = [
+    for (final alarm in alarms) ...alarm.notificationIds,
+    for (final alarm in alarms)
+      if (alarm.snoozeNotificationId != null) alarm.snoozeNotificationId!,
+  ];
 
   return allIds.toSet().length == allIds.length;
 }
@@ -38,6 +54,8 @@ Future<void> main() async {
   final notificationService = NotificationService();
   final Set<int> usedIds = {
     for (final alarm in alarms) ...alarm.notificationIds,
+    for (final alarm in alarms)
+      if (alarm.snoozeNotificationId != null) alarm.snoozeNotificationId!,
     for (final alarm in alarms) alarm.notificationId,
     for (final alarm in alarms)
       for (final day in alarm.repeatDays)
@@ -47,6 +65,10 @@ Future<void> main() async {
   bool idsUpdated = false;
 
   for (final alarm in alarms) {
+    if (alarm.snoozeNotificationId == null) {
+      alarm.snoozeNotificationId = generateUniqueNotificationId(usedIds);
+      idsUpdated = true;
+    }
     if (alarm.notificationIds.length != 8) {
       await notificationService.flutterLocalNotificationsPlugin.cancel(
         id: alarm.notificationId,
@@ -109,6 +131,7 @@ class _MyAppState extends State<MyApp> {
     super.initState();
 
     NotificationService.onNotificationTap = handleNotificationTap;
+    NotificationService.onSnoozeTap = handleSnoozeTap;
   }
 
   //edit Alarm
@@ -163,6 +186,12 @@ class _MyAppState extends State<MyApp> {
     }
     final notificationService = NotificationService();
 
+    if (alarm.snoozeNotificationId != null) {
+      await notificationService.flutterLocalNotificationsPlugin.cancel(
+        id: alarm.snoozeNotificationId!,
+      );
+    }
+
     if (alarm.repeatDays.isEmpty) {
       await notificationService.flutterLocalNotificationsPlugin.cancel(
         id: alarm.notificationIds[0],
@@ -198,9 +227,34 @@ class _MyAppState extends State<MyApp> {
     }
   }
 
+  Future<void> handleSnoozeTap(int notificationId) async {
+    final index = widget.alarms.indexWhere(
+      (alarm) =>
+          alarm.notificationIds.contains(notificationId) ||
+          alarm.snoozeNotificationId == notificationId,
+    );
+
+    if (index == -1) return;
+
+    final alarm = widget.alarms[index];
+
+    final snoozeId = alarm.snoozeNotificationId;
+    debugPrint('SNOOZE HANDLER CALLED');
+    debugPrint('SNOOZE ID: $snoozeId');
+
+    if (snoozeId == null) return;
+
+    final notificationService = NotificationService();
+
+    await notificationService.scheduleSnooze(id: snoozeId);
+    debugPrint('SNOOZE SCHEDULED SUCCESSFULLY');
+  }
+
   Future<void> handleNotificationTap(int notificationId) async {
     final index = widget.alarms.indexWhere(
-      (alarm) => alarm.notificationIds.contains(notificationId),
+      (alarm) =>
+          alarm.notificationIds.contains(notificationId) ||
+          alarm.snoozeNotificationId == notificationId,
     );
 
     if (index == -1) return;
@@ -223,6 +277,11 @@ class _MyAppState extends State<MyApp> {
     } else {
       await notificationService.flutterLocalNotificationsPlugin.cancel(
         id: alarm.notificationIds[0],
+      );
+    }
+    if (alarm.snoozeNotificationId != null) {
+      await notificationService.flutterLocalNotificationsPlugin.cancel(
+        id: alarm.snoozeNotificationId!,
       );
     }
   }
@@ -298,11 +357,17 @@ class _MyAppState extends State<MyApp> {
                                   alarm.notificationId,
                                   day,
                                 ),
+                            for (final alarm in widget.alarms)
+                              if (alarm.snoozeNotificationId != null)
+                                alarm.snoozeNotificationId!,
                           };
 
                           newAlarm.notificationIds = generateNotificationIds(
                             usedIds,
                           );
+                          newAlarm.snoozeNotificationId =
+                              generateUniqueNotificationId(usedIds);
+
                           setState(() {
                             debugPrint(
                               'Alarm Time: ${newAlarm.hour}:${newAlarm.minute}',
@@ -416,6 +481,13 @@ class _MyAppState extends State<MyApp> {
                                             repeatDays: alarm.repeatDays,
                                           );
                                     }
+                                    if (alarm.snoozeNotificationId != null) {
+                                      await notificationService
+                                          .flutterLocalNotificationsPlugin
+                                          .cancel(
+                                            id: alarm.snoozeNotificationId!,
+                                          );
+                                    }
                                   }
                                 },
                               ),
@@ -431,6 +503,13 @@ class _MyAppState extends State<MyApp> {
                                       await NotificationService()
                                           .flutterLocalNotificationsPlugin
                                           .cancel(id: id);
+                                    }
+                                    if (alarm.snoozeNotificationId != null) {
+                                      await NotificationService()
+                                          .flutterLocalNotificationsPlugin
+                                          .cancel(
+                                            id: alarm.snoozeNotificationId!,
+                                          );
                                     }
 
                                     setState(() {
