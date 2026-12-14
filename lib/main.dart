@@ -114,11 +114,53 @@ class _MyAppState extends State<MyApp> {
   //edit Alarm
   Future<void> editAlarm(BuildContext pageContext, int index) async {
     final alarm = widget.alarms[index];
+    String editedLabel = alarm.label;
+    String? newLabel = await showDialog<String>(
+      context: pageContext,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Edit Alarm Name'),
+          content: TextFormField(
+            initialValue: alarm.label,
+            onChanged: (value) {
+              editedLabel = value;
+            },
+            decoration: const InputDecoration(
+              labelText: 'Alarm Name',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context, editedLabel.trim());
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (newLabel == null) return;
+    if (!pageContext.mounted) return;
     TimeOfDay? pickedTime = await showTimePicker(
       context: pageContext,
       initialTime: TimeOfDay(hour: alarm.hour, minute: alarm.minute),
     );
-    if (pickedTime == null) return;
+    if (!mounted) return;
+    if (pickedTime == null) {
+      setState(() {
+        alarm.label = newLabel.isEmpty ? 'Alarm' : newLabel;
+      });
+
+      await AlarmStorage().saveAlarms(widget.alarms);
+      return;
+    }
     final notificationService = NotificationService();
 
     if (alarm.repeatDays.isEmpty) {
@@ -134,6 +176,7 @@ class _MyAppState extends State<MyApp> {
     setState(() {
       alarm.hour = pickedTime.hour;
       alarm.minute = pickedTime.minute;
+      alarm.label = newLabel.isEmpty ? 'Alarm' : newLabel;
     });
     await AlarmStorage().saveAlarms(widget.alarms);
     debugPrint('EDITED ALARM: ${alarm.toJson()}');
@@ -307,13 +350,26 @@ class _MyAppState extends State<MyApp> {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                widget.alarms[index].getAlarmTime(),
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.alarms[index].label,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    widget.alarms[index].getAlarmTime(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
                               ),
                               Switch(
                                 value: widget.alarms[index].isEnabled,
@@ -428,6 +484,7 @@ class AddAlarmScreen extends StatefulWidget {
 
 class _AddAlarmScreenState extends State<AddAlarmScreen> {
   TimeOfDay? selectedTime;
+  final TextEditingController labelController = TextEditingController();
   List<int> selectedDays = [];
   final List<String> dayNames = [
     'Mon',
@@ -450,75 +507,105 @@ class _AddAlarmScreenState extends State<AddAlarmScreen> {
   }
 
   @override
+  void dispose() {
+    labelController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Add New Alarm')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      body: SingleChildScrollView(
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
 
-          children: [
-            Text(
-              selectedTime == null
-                  ? "No time selected"
-                  : selectedTime!.format(context),
-              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Repeat',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: TextField(
+                    controller: labelController,
+                    decoration: const InputDecoration(
+                      labelText: 'Alarm Name',
+                      hintText: 'e.g. Wake Up, Office, Gym',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.label),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  selectedTime == null
+                      ? "No time selected"
+                      : selectedTime!.format(context),
+                  style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Repeat',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
 
-            Wrap(
-              spacing: 8,
-              children: List.generate(dayNames.length, (index) {
-                final day = index + 1;
+                Wrap(
+                  spacing: 8,
+                  children: List.generate(dayNames.length, (index) {
+                    final day = index + 1;
 
-                return ChoiceChip(
-                  label: Text(dayNames[index]),
-                  selected: selectedDays.contains(day),
-                  onSelected: (selected) {
-                    toggleDay(day);
+                    return ChoiceChip(
+                      label: Text(dayNames[index]),
+                      selected: selectedDays.contains(day),
+                      onSelected: (selected) {
+                        toggleDay(day);
+                      },
+                    );
+                  }),
+                ),
+
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: () async {
+                    TimeOfDay? pickedTime = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay.now(),
+                    );
+
+                    if (pickedTime != null) {
+                      setState(() {
+                        selectedTime = pickedTime;
+                      });
+                    }
                   },
-                );
-              }),
+                  child: const Text("Select Alarm Time"),
+                ),
+                const SizedBox(height: 20),
+
+                ElevatedButton(
+                  onPressed: () {
+                    if (selectedTime != null) {
+                      Alarm newAlarm = Alarm(
+                        hour: selectedTime!.hour,
+                        minute: selectedTime!.minute,
+                        label: labelController.text.trim().isEmpty
+                            ? "Alarm"
+                            : labelController.text.trim(),
+                        repeatDays: selectedDays,
+                      );
+
+                      Navigator.pop(context, newAlarm);
+                    }
+                  },
+                  child: const Text("Save Alarm"),
+                ),
+              ],
             ),
-
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () async {
-                TimeOfDay? pickedTime = await showTimePicker(
-                  context: context,
-                  initialTime: TimeOfDay.now(),
-                );
-
-                if (pickedTime != null) {
-                  setState(() {
-                    selectedTime = pickedTime;
-                  });
-                }
-              },
-              child: const Text("Select Alarm Time"),
-            ),
-            const SizedBox(height: 20),
-
-            ElevatedButton(
-              onPressed: () {
-                if (selectedTime != null) {
-                  Alarm newAlarm = Alarm(
-                    hour: selectedTime!.hour,
-                    minute: selectedTime!.minute,
-                    repeatDays: selectedDays,
-                  );
-
-                  Navigator.pop(context, newAlarm);
-                }
-              },
-              child: const Text("Save Alarm"),
-            ),
-          ],
+          ),
         ),
       ),
     );

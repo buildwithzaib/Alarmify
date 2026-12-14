@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 class Alarm {
   String id;
+  String label;
   int hour;
   int minute;
   bool isEnabled;
@@ -11,8 +12,10 @@ class Alarm {
 
   Alarm({
     String? id,
+
     required this.hour,
     required this.minute,
+    this.label = 'Alarm',
     this.isEnabled = true,
     this.repeatDays = const [],
     this.notificationIds = const [],
@@ -46,6 +49,7 @@ class Alarm {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'label': label,
       'hour': hour,
       'minute': minute,
       'isEnabled': isEnabled,
@@ -57,6 +61,7 @@ class Alarm {
   factory Alarm.fromJson(Map<String, dynamic> json) {
     return Alarm(
       id: json['id'] as String,
+      label: json['label'] as String? ?? 'Alarm',
       hour: json["hour"] as int,
       minute: json['minute'] as int,
       isEnabled: json['isEnabled'] as bool? ?? true,
