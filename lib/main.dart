@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:smart_alarm_app/screens/setting_screen.dart';
 
 import 'dart:math';
 
 import 'services/alarm_storage.dart';
 import 'models/alarm.dart';
 import 'services/notification_service.dart';
+
+import 'package:flutter/services.dart';
+
+import 'alarm_ringing_screen.dart';
 
 import 'dart:async';
 
@@ -52,6 +57,24 @@ Future<void> main() async {
   final alarmStorage = AlarmStorage();
   List<Alarm> alarms = await alarmStorage.loadAlarms();
   final notificationService = NotificationService();
+  final launchDetails = await notificationService
+      .flutterLocalNotificationsPlugin
+      .getNotificationAppLaunchDetails();
+
+  debugPrint(
+    'App Launched By Notification: '
+    '${launchDetails?.didNotificationLaunchApp}',
+  );
+
+  debugPrint(
+    'Launch Notification ID: '
+    '${launchDetails?.notificationResponse?.id}',
+  );
+
+  debugPrint(
+    'Launch Notification Payload: '
+    '${launchDetails?.notificationResponse?.payload}',
+  );
   final Set<int> usedIds = {
     for (final alarm in alarms) ...alarm.notificationIds,
     for (final alarm in alarms)
@@ -126,12 +149,24 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
+  int? activeAlarmNotificationId;
+
+  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
   @override
   void initState() {
     super.initState();
 
     NotificationService.onNotificationTap = handleNotificationTap;
     NotificationService.onSnoozeTap = handleSnoozeTap;
+    NotificationService.onAlarmOpen = handleAlarmOpen;
+
+    const hardwareButtonChannel = MethodChannel('alarmify/hardware_buttons');
+
+    hardwareButtonChannel.setMethodCallHandler((call) async {
+      if (call.method == 'volumeButtonPressed') {
+        debugPrint('Hardware Volume Button Pressed!');
+      }
+    });
   }
 
   //edit Alarm
@@ -243,11 +278,85 @@ class _MyAppState extends State<MyApp> {
     debugPrint('SNOOZE ID: $snoozeId');
 
     if (snoozeId == null) return;
+    final snoozeDuration = await AlarmStorage().loadSnoozeDuration();
+
+    debugPrint('SELECTED SNOOZE DURATION: $snoozeDuration');
 
     final notificationService = NotificationService();
 
-    await notificationService.scheduleSnooze(id: snoozeId);
+    await notificationService.scheduleSnooze(
+      id: snoozeId,
+      minutes: snoozeDuration,
+    );
     debugPrint('SNOOZE SCHEDULED SUCCESSFULLY');
+  }
+
+  void handleAlarmOpen(int notificationId) {
+    debugPrint('handleAlarmOpen CALLED: $notificationId');
+    final index = widget.alarms.indexWhere(
+      (alarm) =>
+          alarm.notificationIds.contains(notificationId) ||
+          alarm.snoozeNotificationId == notificationId,
+    );
+
+    debugPrint('Alarm Index: $index');
+    debugPrint('Active Alarm ID: $activeAlarmNotificationId');
+    debugPrint('Received Notification ID: $notificationId');
+
+    if (index == -1) {
+      debugPrint('ERROR: Alarm not found!');
+      return;
+    }
+
+    if (activeAlarmNotificationId == notificationId) {
+      debugPrint('ERROR: Alarm screen already active!');
+      return;
+    }
+
+    final alarm = widget.alarms[index];
+
+    setState(() {
+      activeAlarmNotificationId = notificationId;
+    });
+
+    // NavigatorState ko async operations se pehle save karna
+    final navigator = navigatorKey.currentState;
+    debugPrint('Opening AlarmRingingScreen...');
+    if (navigator == null) {
+      debugPrint('ERROR: Navigator is not ready!');
+      return;
+    }
+    navigator
+        .push(
+          MaterialPageRoute(
+            builder: (context) => AlarmRingingScreen(
+              alarmLabel: alarm.label,
+
+              onSnooze: () async {
+                await handleSnoozeTap(notificationId);
+
+                if (mounted) {
+                  navigator.pop();
+                }
+              },
+
+              onDismiss: () async {
+                await handleNotificationTap(notificationId);
+
+                if (mounted) {
+                  navigator.pop();
+                }
+              },
+            ),
+          ),
+        )
+        .then((_) {
+          if (mounted) {
+            setState(() {
+              activeAlarmNotificationId = null;
+            });
+          }
+        });
   }
 
   Future<void> handleNotificationTap(int notificationId) async {
@@ -286,9 +395,34 @@ class _MyAppState extends State<MyApp> {
     }
   }
 
+  Future<void> rescheduleEnabledAlarms() async {
+    final notificationService = NotificationService();
+
+    for (final alarm in widget.alarms) {
+      if (!alarm.isEnabled) continue;
+
+      if (alarm.repeatDays.isEmpty) {
+        await notificationService.scheduleAlarm(
+          id: alarm.notificationIds[0],
+          hour: alarm.hour,
+          minute: alarm.minute,
+        );
+      } else {
+        await notificationService.scheduleRepeatingAlarmWithIds(
+          notificationIds: alarm.notificationIds,
+          hour: alarm.hour,
+          minute: alarm.minute,
+          repeatDays: alarm.repeatDays,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey,
+
       debugShowCheckedModeBanner: false,
       title: 'Smart Alarm',
       home: Builder(
@@ -300,7 +434,19 @@ class _MyAppState extends State<MyApp> {
               title: const Text("Smart Alarm"),
               centerTitle: false,
               actions: [
-                IconButton(onPressed: () {}, icon: Icon(Icons.settings)),
+                IconButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => SettingsScreen(
+                          onAlarmSoundChanged: rescheduleEnabledAlarms,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: Icon(Icons.settings),
+                ),
               ],
             ),
             body: SingleChildScrollView(

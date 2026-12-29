@@ -5,9 +5,12 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'alarm_storage.dart';
+
 class NotificationService {
   static Function(int)? onNotificationTap;
   static Function(int)? onSnoozeTap;
+  static Function(int)? onAlarmOpen;
   FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
@@ -34,13 +37,16 @@ class NotificationService {
       onDidReceiveNotificationResponse: (NotificationResponse response) {
         debugPrint("Notification Action: ${response.actionId}");
         debugPrint("Notification ID: ${response.id}");
-
+        debugPrint("Notification Payload: ${response.payload}");
+        if (response.id == null) return;
         if (response.id == null) return;
 
         if (response.actionId == 'snooze') {
           onSnoozeTap?.call(response.id!);
-        } else {
+        } else if (response.actionId == 'dismiss') {
           onNotificationTap?.call(response.id!);
+        } else {
+          onAlarmOpen?.call(response.id!);
         }
       },
     );
@@ -50,15 +56,33 @@ class NotificationService {
     return alarmId + day;
   }
 
-  NotificationDetails getNotificationDetails() {
-    const AndroidNotificationDetails androidDetails =
+  Future<NotificationDetails> getNotificationDetails() async {
+    final soundName = await AlarmStorage().loadAlarmSound();
+
+    final AndroidNotificationDetails androidDetails =
         AndroidNotificationDetails(
-          'alarm_channel',
-          'Alarm Notifications',
+          'alarm_channel_${soundName}_fullscreen',
+          'Alarm Notifications - $soundName',
+          sound: RawResourceAndroidNotificationSound(soundName),
+
+          importance: Importance.max,
+          priority: Priority.max,
+
+          category: AndroidNotificationCategory.alarm,
+          fullScreenIntent: true,
+          visibility: NotificationVisibility.public,
+
+          audioAttributesUsage: AudioAttributesUsage.alarm,
+
           actions: [
-            AndroidNotificationAction(
+            const AndroidNotificationAction(
               'snooze',
               'Snooze',
+              showsUserInterface: true,
+            ),
+            const AndroidNotificationAction(
+              'dismiss',
+              'Dismiss',
               showsUserInterface: true,
             ),
           ],
@@ -93,7 +117,8 @@ class NotificationService {
       title: 'Alarmify',
       body: 'Your alarm is ringing!',
       scheduledDate: scheduledDate,
-      notificationDetails: getNotificationDetails(),
+      notificationDetails: await getNotificationDetails(),
+      payload: id.toString(),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
     );
   }
@@ -127,7 +152,7 @@ class NotificationService {
         title: 'Alarmify',
         body: 'Your repeating alarm is ringing!',
         scheduledDate: scheduledDate,
-        notificationDetails: getNotificationDetails(),
+        notificationDetails: await getNotificationDetails(),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
       );
@@ -180,7 +205,8 @@ class NotificationService {
         title: 'Alarmify',
         body: 'Your repeating alarm is ringing!',
         scheduledDate: scheduledDate,
-        notificationDetails: getNotificationDetails(),
+        notificationDetails: await getNotificationDetails(),
+        payload: notificationIds[day].toString(),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
       );
@@ -207,16 +233,17 @@ class NotificationService {
     }
   }
 
-  Future<void> scheduleSnooze({required int id}) async {
+  Future<void> scheduleSnooze({required int id, required int minutes}) async {
     final snoozeTime = tz.TZDateTime.now(tz.local)
-        .add(const Duration(minutes: 5));
+        .add(Duration(minutes: minutes));
 
     await flutterLocalNotificationsPlugin.zonedSchedule(
       id: id,
       title: 'Alarmify',
       body: 'Your snoozed alarm is ringing!',
       scheduledDate: snoozeTime,
-      notificationDetails: getNotificationDetails(),
+      notificationDetails: await getNotificationDetails(),
+      payload: id.toString(),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
     );
     debugPrint('SNOOZE TIME: $snoozeTime');
@@ -231,7 +258,7 @@ class NotificationService {
       id: 0,
       title: 'Alarmify Test',
       body: 'Your notification is working!',
-      notificationDetails: getNotificationDetails(),
+      notificationDetails: await getNotificationDetails(),
     );
   }
 }
