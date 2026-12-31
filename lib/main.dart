@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:smart_alarm_app/screens/setting_screen.dart';
 
 import 'dart:math';
@@ -137,12 +138,24 @@ Future<void> main() async {
     debugPrint(alarm.getAlarmTime());
   }
   debugPrint('Total Loaded Alarms: ${alarms.length}');
-  runApp(MyApp(alarms: alarms));
+  runApp(
+    MyApp(
+      alarms: alarms,
+      launchNotificationResponse: launchDetails?.notificationResponse,
+    ),
+  );
 }
 
 class MyApp extends StatefulWidget {
   final List<Alarm> alarms;
-  const MyApp({super.key, required this.alarms});
+
+  final NotificationResponse? launchNotificationResponse;
+
+  const MyApp({
+    super.key,
+    required this.alarms,
+    this.launchNotificationResponse,
+  });
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -150,8 +163,13 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   int? activeAlarmNotificationId;
+  bool get launchedFromAlarm => widget.launchNotificationResponse?.id != null;
 
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  static const MethodChannel alarmServiceChannel = MethodChannel(
+    'alarmify/hardware_buttons',
+  );
+
   @override
   void initState() {
     super.initState();
@@ -167,6 +185,52 @@ class _MyAppState extends State<MyApp> {
         debugPrint('Hardware Volume Button Pressed!');
       }
     });
+
+    // Handle notification that launched the app from a closed state.
+    final response = widget.launchNotificationResponse;
+
+    final notificationId =
+        response?.id ?? int.tryParse(response?.payload ?? '');
+
+    if (notificationId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+
+        debugPrint('COLD START NOTIFICATION ID: $notificationId');
+
+        if (response?.actionId == 'snooze') {
+          await handleSnoozeTap(notificationId);
+        } else if (response?.actionId == 'dismiss') {
+          await handleNotificationTap(notificationId);
+        } else {
+          await handleAlarmOpen(notificationId);
+        }
+      });
+    }
+  }
+
+  Future<void> startNativeAlarmService() async {
+    final soundName = await AlarmStorage().loadAlarmSound();
+
+    try {
+      await alarmServiceChannel.invokeMethod('startAlarmService', {
+        'soundName': soundName,
+      });
+
+      debugPrint('Native Alarm Service Started');
+    } catch (e) {
+      debugPrint('Error starting Alarm Service: $e');
+    }
+  }
+
+  Future<void> stopNativeAlarmService() async {
+    try {
+      await alarmServiceChannel.invokeMethod('stopAlarmService');
+
+      debugPrint('Native Alarm Service Stopped');
+    } catch (e) {
+      debugPrint('Error stopping Alarm Service: $e');
+    }
   }
 
   //edit Alarm
@@ -289,9 +353,12 @@ class _MyAppState extends State<MyApp> {
       minutes: snoozeDuration,
     );
     debugPrint('SNOOZE SCHEDULED SUCCESSFULLY');
+    await stopNativeAlarmService();
+
+    debugPrint('Native alarm service stopped after snooze');
   }
 
-  void handleAlarmOpen(int notificationId) {
+  Future<void> handleAlarmOpen(int notificationId) async {
     debugPrint('handleAlarmOpen CALLED: $notificationId');
     final index = widget.alarms.indexWhere(
       (alarm) =>
@@ -315,9 +382,15 @@ class _MyAppState extends State<MyApp> {
 
     final alarm = widget.alarms[index];
 
+    // Mark alarm active before starting asynchronous service.
     setState(() {
       activeAlarmNotificationId = notificationId;
     });
+
+    // Start native foreground service for continuous alarm sound.
+    await startNativeAlarmService();
+
+    if (!mounted) return;
 
     // NavigatorState ko async operations se pehle save karna
     final navigator = navigatorKey.currentState;
@@ -336,7 +409,7 @@ class _MyAppState extends State<MyApp> {
                 await handleSnoozeTap(notificationId);
 
                 if (mounted) {
-                  navigator.pop();
+                  await alarmServiceChannel.invokeMethod('closeAlarmActivity');
                 }
               },
 
@@ -344,7 +417,7 @@ class _MyAppState extends State<MyApp> {
                 await handleNotificationTap(notificationId);
 
                 if (mounted) {
-                  navigator.pop();
+                  await alarmServiceChannel.invokeMethod('closeAlarmActivity');
                 }
               },
             ),
@@ -393,6 +466,9 @@ class _MyAppState extends State<MyApp> {
         id: alarm.snoozeNotificationId!,
       );
     }
+    await stopNativeAlarmService();
+
+    debugPrint('Native alarm service stopped after dismiss');
   }
 
   Future<void> rescheduleEnabledAlarms() async {
@@ -425,277 +501,296 @@ class _MyAppState extends State<MyApp> {
 
       debugShowCheckedModeBanner: false,
       title: 'Smart Alarm',
-      home: Builder(
-        builder: (context) {
-          return Scaffold(
-            appBar: AppBar(
-              backgroundColor: Colors.blueGrey.shade900,
-              foregroundColor: Colors.white,
-              title: const Text("Smart Alarm"),
-              centerTitle: false,
-              actions: [
-                IconButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => SettingsScreen(
-                          onAlarmSoundChanged: rescheduleEnabledAlarms,
-                        ),
-                      ),
-                    );
-                  },
-                  icon: Icon(Icons.settings),
-                ),
-              ],
-            ),
-            body: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(20.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "Good Morning",
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      "Manage your Alarms",
-                      style: TextStyle(fontSize: 16, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 20),
-
-                    const DigitalClock(),
-
-                    const SizedBox(height: 25),
-                    const Text(
-                      'Your Alarms',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    ElevatedButton.icon(
-                      onPressed: () async {
-                        Alarm? newAlarm = await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => AddAlarmScreen(),
-                          ),
-                        );
-
-                        if (newAlarm != null) {
-                          final notificationService = NotificationService();
-
-                          final Set<int> usedIds = {
-                            for (final alarm in widget.alarms)
-                              ...alarm.notificationIds,
-                            for (final alarm in widget.alarms)
-                              alarm.notificationId,
-                            for (final alarm in widget.alarms)
-                              for (final day in alarm.repeatDays)
-                                notificationService.getRepeatNotificationId(
-                                  alarm.notificationId,
-                                  day,
-                                ),
-                            for (final alarm in widget.alarms)
-                              if (alarm.snoozeNotificationId != null)
-                                alarm.snoozeNotificationId!,
-                          };
-
-                          newAlarm.notificationIds = generateNotificationIds(
-                            usedIds,
+      home: launchedFromAlarm
+          ? const Scaffold(body: SizedBox.expand())
+          : Builder(
+              builder: (context) {
+                return Scaffold(
+                  appBar: AppBar(
+                    backgroundColor: Colors.blueGrey.shade900,
+                    foregroundColor: Colors.white,
+                    title: const Text("Smart Alarm"),
+                    centerTitle: false,
+                    actions: [
+                      IconButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => SettingsScreen(
+                                onAlarmSoundChanged: rescheduleEnabledAlarms,
+                              ),
+                            ),
                           );
-                          newAlarm.snoozeNotificationId =
-                              generateUniqueNotificationId(usedIds);
-
-                          setState(() {
-                            debugPrint(
-                              'Alarm Time: ${newAlarm.hour}:${newAlarm.minute}',
-                            );
-                            debugPrint('Repeat Days: ${newAlarm.repeatDays}');
-                            widget.alarms.add(newAlarm);
-                          });
-                          await AlarmStorage().saveAlarms(widget.alarms);
-                          if (newAlarm.isEnabled) {
-                            if (newAlarm.repeatDays.isEmpty) {
-                              await NotificationService().scheduleAlarm(
-                                id: newAlarm.notificationIds[0],
-                                hour: newAlarm.hour,
-                                minute: newAlarm.minute,
-                              );
-                            } else {
-                              await NotificationService()
-                                  .scheduleRepeatingAlarmWithIds(
-                                    notificationIds: newAlarm.notificationIds,
-                                    hour: newAlarm.hour,
-                                    minute: newAlarm.minute,
-                                    repeatDays: newAlarm.repeatDays,
-                                  );
-                            }
-                          }
-                        }
-                      },
-                      icon: const Icon(Icons.add_alarm),
-                      label: const Text('Add New Alarm'),
-                    ),
-
-                    const SizedBox(height: 15),
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: widget.alarms.length,
-                      itemBuilder: (context, index) {
-                        return Container(
-                          margin: EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: Colors.blueGrey.shade900,
-                            borderRadius: BorderRadius.circular(15),
+                        },
+                        icon: Icon(Icons.settings),
+                      ),
+                    ],
+                  ),
+                  body: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            "Good Morning",
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    widget.alarms[index].label,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    widget.alarms[index].getAlarmTime(),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Switch(
-                                value: widget.alarms[index].isEnabled,
-                                onChanged: (value) async {
-                                  setState(() {
-                                    widget.alarms[index].isEnabled = value;
-                                  });
-                                  await AlarmStorage().saveAlarms(
-                                    widget.alarms,
-                                  );
+                          const SizedBox(height: 8),
+                          const Text(
+                            "Manage your Alarms",
+                            style: TextStyle(fontSize: 16, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 20),
 
-                                  final alarm = widget.alarms[index];
+                          const DigitalClock(),
 
-                                  final notificationService =
-                                      NotificationService();
-
-                                  if (value) {
-                                    if (alarm.repeatDays.isEmpty) {
-                                      await notificationService.scheduleAlarm(
-                                        id: alarm.notificationIds[0],
-                                        hour: alarm.hour,
-                                        minute: alarm.minute,
-                                      );
-                                    } else {
-                                      await notificationService
-                                          .scheduleRepeatingAlarmWithIds(
-                                            notificationIds:
-                                                alarm.notificationIds,
-                                            hour: alarm.hour,
-                                            minute: alarm.minute,
-                                            repeatDays: alarm.repeatDays,
-                                          );
-                                    }
-                                  } else {
-                                    if (alarm.repeatDays.isEmpty) {
-                                      await notificationService
-                                          .flutterLocalNotificationsPlugin
-                                          .cancel(id: alarm.notificationIds[0]);
-                                    } else {
-                                      await notificationService
-                                          .cancelRepeatingAlarmWithIds(
-                                            notificationIds:
-                                                alarm.notificationIds,
-                                            repeatDays: alarm.repeatDays,
-                                          );
-                                    }
-                                    if (alarm.snoozeNotificationId != null) {
-                                      await notificationService
-                                          .flutterLocalNotificationsPlugin
-                                          .cancel(
-                                            id: alarm.snoozeNotificationId!,
-                                          );
-                                    }
-                                  }
-                                },
-                              ),
-                              PopupMenuButton<String>(
-                                onSelected: (value) async {
-                                  if (value == 'edit') {
-                                    debugPrint('Edit button clicked!');
-                                    await editAlarm(context, index);
-                                  } else if (value == 'delete') {
-                                    final alarm = widget.alarms[index];
-
-                                    for (final id in alarm.notificationIds) {
-                                      await NotificationService()
-                                          .flutterLocalNotificationsPlugin
-                                          .cancel(id: id);
-                                    }
-                                    if (alarm.snoozeNotificationId != null) {
-                                      await NotificationService()
-                                          .flutterLocalNotificationsPlugin
-                                          .cancel(
-                                            id: alarm.snoozeNotificationId!,
-                                          );
-                                    }
-
-                                    setState(() {
-                                      widget.alarms.removeAt(index);
-                                    });
-                                    await AlarmStorage().saveAlarms(
-                                      widget.alarms,
-                                    );
-                                  }
-                                },
-                                itemBuilder: (context) => [
-                                  const PopupMenuItem(
-                                    value: 'edit',
-                                    child: Row(children: [Text('Edit Alarm')]),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: "delete",
-                                    child: Row(
-                                      children: [Text('Delete Alarm')],
-                                    ),
-                                  ),
-                                ],
-                                icon: const Icon(
-                                  Icons.more_vert,
-                                  color: Colors.white,
+                          const SizedBox(height: 25),
+                          const Text(
+                            'Your Alarms',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ElevatedButton.icon(
+                            onPressed: () async {
+                              Alarm? newAlarm = await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => AddAlarmScreen(),
                                 ),
-                              ),
-                            ],
+                              );
+
+                              if (newAlarm != null) {
+                                final notificationService =
+                                    NotificationService();
+
+                                final Set<int> usedIds = {
+                                  for (final alarm in widget.alarms)
+                                    ...alarm.notificationIds,
+                                  for (final alarm in widget.alarms)
+                                    alarm.notificationId,
+                                  for (final alarm in widget.alarms)
+                                    for (final day in alarm.repeatDays)
+                                      notificationService
+                                          .getRepeatNotificationId(
+                                            alarm.notificationId,
+                                            day,
+                                          ),
+                                  for (final alarm in widget.alarms)
+                                    if (alarm.snoozeNotificationId != null)
+                                      alarm.snoozeNotificationId!,
+                                };
+
+                                newAlarm.notificationIds =
+                                    generateNotificationIds(usedIds);
+                                newAlarm.snoozeNotificationId =
+                                    generateUniqueNotificationId(usedIds);
+
+                                setState(() {
+                                  debugPrint(
+                                    'Alarm Time: ${newAlarm.hour}:${newAlarm.minute}',
+                                  );
+                                  debugPrint(
+                                    'Repeat Days: ${newAlarm.repeatDays}',
+                                  );
+                                  widget.alarms.add(newAlarm);
+                                });
+                                await AlarmStorage().saveAlarms(widget.alarms);
+                                if (newAlarm.isEnabled) {
+                                  if (newAlarm.repeatDays.isEmpty) {
+                                    await NotificationService().scheduleAlarm(
+                                      id: newAlarm.notificationIds[0],
+                                      hour: newAlarm.hour,
+                                      minute: newAlarm.minute,
+                                    );
+                                  } else {
+                                    await NotificationService()
+                                        .scheduleRepeatingAlarmWithIds(
+                                          notificationIds:
+                                              newAlarm.notificationIds,
+                                          hour: newAlarm.hour,
+                                          minute: newAlarm.minute,
+                                          repeatDays: newAlarm.repeatDays,
+                                        );
+                                  }
+                                }
+                              }
+                            },
+                            icon: const Icon(Icons.add_alarm),
+                            label: const Text('Add New Alarm'),
                           ),
-                        );
-                        //
-                      },
+
+                          const SizedBox(height: 15),
+                          ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: widget.alarms.length,
+                            itemBuilder: (context, index) {
+                              return Container(
+                                margin: EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  color: Colors.blueGrey.shade900,
+                                  borderRadius: BorderRadius.circular(15),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          widget.alarms[index].label,
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Text(
+                                          widget.alarms[index].getAlarmTime(),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 24,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    Switch(
+                                      value: widget.alarms[index].isEnabled,
+                                      onChanged: (value) async {
+                                        setState(() {
+                                          widget.alarms[index].isEnabled =
+                                              value;
+                                        });
+                                        await AlarmStorage().saveAlarms(
+                                          widget.alarms,
+                                        );
+
+                                        final alarm = widget.alarms[index];
+
+                                        final notificationService =
+                                            NotificationService();
+
+                                        if (value) {
+                                          if (alarm.repeatDays.isEmpty) {
+                                            await notificationService
+                                                .scheduleAlarm(
+                                                  id: alarm.notificationIds[0],
+                                                  hour: alarm.hour,
+                                                  minute: alarm.minute,
+                                                );
+                                          } else {
+                                            await notificationService
+                                                .scheduleRepeatingAlarmWithIds(
+                                                  notificationIds:
+                                                      alarm.notificationIds,
+                                                  hour: alarm.hour,
+                                                  minute: alarm.minute,
+                                                  repeatDays: alarm.repeatDays,
+                                                );
+                                          }
+                                        } else {
+                                          if (alarm.repeatDays.isEmpty) {
+                                            await notificationService
+                                                .flutterLocalNotificationsPlugin
+                                                .cancel(
+                                                  id: alarm.notificationIds[0],
+                                                );
+                                          } else {
+                                            await notificationService
+                                                .cancelRepeatingAlarmWithIds(
+                                                  notificationIds:
+                                                      alarm.notificationIds,
+                                                  repeatDays: alarm.repeatDays,
+                                                );
+                                          }
+                                          if (alarm.snoozeNotificationId !=
+                                              null) {
+                                            await notificationService
+                                                .flutterLocalNotificationsPlugin
+                                                .cancel(
+                                                  id: alarm
+                                                      .snoozeNotificationId!,
+                                                );
+                                          }
+                                        }
+                                      },
+                                    ),
+                                    PopupMenuButton<String>(
+                                      onSelected: (value) async {
+                                        if (value == 'edit') {
+                                          debugPrint('Edit button clicked!');
+                                          await editAlarm(context, index);
+                                        } else if (value == 'delete') {
+                                          final alarm = widget.alarms[index];
+
+                                          for (final id
+                                              in alarm.notificationIds) {
+                                            await NotificationService()
+                                                .flutterLocalNotificationsPlugin
+                                                .cancel(id: id);
+                                          }
+                                          if (alarm.snoozeNotificationId !=
+                                              null) {
+                                            await NotificationService()
+                                                .flutterLocalNotificationsPlugin
+                                                .cancel(
+                                                  id: alarm
+                                                      .snoozeNotificationId!,
+                                                );
+                                          }
+
+                                          setState(() {
+                                            widget.alarms.removeAt(index);
+                                          });
+                                          await AlarmStorage().saveAlarms(
+                                            widget.alarms,
+                                          );
+                                        }
+                                      },
+                                      itemBuilder: (context) => [
+                                        const PopupMenuItem(
+                                          value: 'edit',
+                                          child: Row(
+                                            children: [Text('Edit Alarm')],
+                                          ),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: "delete",
+                                          child: Row(
+                                            children: [Text('Delete Alarm')],
+                                          ),
+                                        ),
+                                      ],
+                                      icon: const Icon(
+                                        Icons.more_vert,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              //
+                            },
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
     );
   }
 }
